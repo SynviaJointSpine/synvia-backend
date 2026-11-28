@@ -1,18 +1,26 @@
 const express = require('express');
-const cors = require('cors');
 const twilio = require('twilio');
+const security = require('../security');
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+security.installCors(app);
+app.use(express.json({
+  limit: '1mb',
+  verify(req, _res, buf) { req.rawBody = buf.toString('utf8'); },
+}));
 app.use(express.urlencoded({ extended: false }));
 
 const PORT = process.env.PORT || 3000;
+const requireCallerAuth = security.requireCallerAuth();
 
-const getClient = () => twilio(
-  process.env.TWILIO_ACCOUNT_SID,
-  process.env.TWILIO_AUTH_TOKEN
-);
+let smsSender = null;
+function setSmsSender(fn) { smsSender = typeof fn === 'function' ? fn : null; }
+
+async function sendTwilioSms(payload) {
+  if (smsSender) return smsSender(payload);
+  const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+  return client.messages.create(payload);
+}
 
 // Health check
 app.get('/', (req, res) => {
@@ -20,41 +28,42 @@ app.get('/', (req, res) => {
 });
 
 // Send SMS to a lead
-app.post('/send-sms', async (req, res) => {
-  const { to, body } = req.body;
-  if (!to || !body) return res.status(400).json({ error: 'Missing to or body' });
+app.post('/send-sms', requireCallerAuth, async (req, res) => {
+  const parsed = security.validateDirectSms(req.body, process.env);
+  if (!parsed.ok) return res.status(parsed.status).json({ success: false, error: parsed.error });
+  if (!security.takeSmsSlot(req, parsed.to)) {
+    return res.status(429).json({ success: false, error: 'Too many messages. Try again later.' });
+  }
   try {
-    const msg = await getClient().messages.create({
-      from: process.env.TWILIO_PHONE,
-      to,
-      body,
-    });
+    const msg = await sendTwilioSms({ from: parsed.from, to: parsed.to, body: parsed.body });
     res.json({ sid: msg.sid, status: msg.status });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    res.status(500).json({ error: 'SMS was not sent' });
   }
 });
 
 // HOT lead alert — SMS + email
-app.post('/notify', async (req, res) => {
-  const lead = req.body;
+app.post('/notify', requireCallerAuth, async (req, res) => {
+  const lead = req.body || {};
   const results = {};
 
   // SMS to lead
   if (lead.phone) {
-    const cleaned = lead.phone.replace(/\D/g, '');
+    const cleaned = String(lead.phone).replace(/\D/g, '');
     const toNumber = cleaned.startsWith('1') ? '+' + cleaned : '+1' + cleaned;
     const painLabels = { knee:'knee', hip:'hip', shoulder:'shoulder', spine:'back/spine', multiple:'joint' };
-    const smsBody = `Hi ${lead.name.split(' ')[0]}, this is SYNVIA Joint & Spine in North Dallas. We received your request about your ${painLabels[lead.pain] || 'joint'} pain and want to get you scheduled right away. Do you have 10 minutes today to speak with our coordinator? Reply YES and we'll call you now. Reply STOP to opt out.`;
+    const first = typeof lead.name === 'string' && lead.name.trim() ? lead.name.trim().split(' ')[0] : 'there';
+    const smsBody = `Hi ${first}, this is SYNVIA Joint & Spine in North Dallas. We received your request about your ${painLabels[lead.pain] || 'joint'} pain and want to get you scheduled right away. Do you have 10 minutes today to speak with our coordinator? Reply YES and we'll call you now. Reply STOP to opt out.`;
+    const parsed = security.validateDirectSms({ to: toNumber, body: smsBody }, process.env);
+    if (!parsed.ok) return res.status(parsed.status).json({ success: false, error: parsed.error });
+    if (!security.takeSmsSlot(req, parsed.to)) {
+      return res.status(429).json({ success: false, error: 'Too many messages. Try again later.' });
+    }
     try {
-      const msg = await getClient().messages.create({
-        from: process.env.TWILIO_PHONE,
-        to: toNumber,
-        body: smsBody,
-      });
+      const msg = await sendTwilioSms({ from: parsed.from, to: parsed.to, body: parsed.body });
       results.sms = msg.sid;
     } catch (e) {
-      results.sms_error = e.message;
+      results.sms_error = 'SMS was not sent';
     }
   }
 
@@ -106,11 +115,23 @@ app.post('/notify', async (req, res) => {
 
 // Receive inbound SMS from Twilio webhook
 app.post('/inbound-sms', (req, res) => {
-  const { From, Body } = req.body;
-  console.log(`Inbound SMS from ${From}: ${Body}`);
-  // Just acknowledge — CRM polls for new messages
+  const token = process.env.TWILIO_AUTH_TOKEN;
+  const signature = req.get('x-twilio-signature') || '';
+  const base = String(process.env.PUBLIC_BASE_URL || '').replace(/\/$/, '');
+  const url = base ? base + req.originalUrl : `${req.protocol}://${req.get('host')}${req.originalUrl}`;
+  let valid = false;
+  if (typeof token === 'string' && token.length >= 16 && signature) {
+    try { valid = twilio.validateRequest(token, signature, url, req.body || {}); }
+    catch { valid = false; }
+  }
+  if (!valid) return res.status(403).type('text/plain').send('Unauthorized');
+  console.log('Inbound SMS received');
   res.set('Content-Type', 'text/xml');
   res.send('<Response></Response>');
 });
 
-app.listen(PORT, () => console.log(`SYNVIA backend running on port ${PORT}`));
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`SYNVIA backend running on port ${PORT}`));
+}
+
+module.exports = { app, setSmsSender };

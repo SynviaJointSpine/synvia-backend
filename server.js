@@ -1,20 +1,40 @@
 const express = require('express');
-const cors = require('cors');
 const twilio = require('twilio');
 const sgMail = require('@sendgrid/mail');
 const path = require('path');
 const fs = require('fs');
 const { sendIntakeMail } = require('./intake-mailer');
+const security = require('./security');
 
 const app = express();
-app.use(cors());
+security.installCors(app);
 require('./revenue-sheet').installRevenueSheet(app);
-app.use(express.json());
+app.use(express.json({
+  limit: '1mb',
+  verify(req, _res, buf) { req.rawBody = buf.toString('utf8'); },
+}));
 app.use(express.urlencoded({ extended: false }));
 
 const PORT = process.env.PORT || 3000;
+const requireCallerAuth = security.requireCallerAuth();
+const requireChartAuth = security.requireCallerAuth({ allowLegacyApiKey: true });
+const actionLimiter = security.rateLimit({ name: 'ghl-action', max: 60, windowMs: 60 * 1000 });
+const intakeLimiter = security.rateLimit({ name: 'intake', max: 30, windowMs: 15 * 60 * 1000 });
+const oauthLimiter = security.rateLimit({ name: 'ghl-oauth', max: 20, windowMs: 60 * 1000 });
 
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+if (process.env.SENDGRID_API_KEY) sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+
+let smsSender = null;
+let ghlFetcher = (...args) => fetch(...args);
+
+function setSmsSender(fn) { smsSender = typeof fn === 'function' ? fn : null; }
+function setGhlFetcher(fn) { ghlFetcher = typeof fn === 'function' ? fn : (...args) => fetch(...args); }
+
+async function sendTwilioSms(payload) {
+  if (smsSender) return smsSender(payload);
+  const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
+  return client.messages.create(payload);
+}
 
 // Load PDF generator and logo lazily so startup never crashes
 let generateIntakePDF = null;
@@ -35,11 +55,6 @@ try {
   console.warn('[intake-pdf] WARNING: generateIntakePDF not loaded:', e.message);
 }
 
-const getClient = () => twilio(
-  process.env.TWILIO_ACCOUNT_SID,
-  process.env.TWILIO_AUTH_TOKEN
-);
-
 // ── Health check ──────────────────────────────────────────────
 app.get('/', (req, res) => {
   res.json({ status: 'SYNVIA SMS Backend running', time: new Date().toISOString() });
@@ -48,7 +63,7 @@ app.get('/', (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // ANTHROPIC PROXY
 // ═══════════════════════════════════════════════════════════════
-app.post('/api/claude', async (req, res) => {
+app.post('/api/claude', requireCallerAuth, async (req, res) => {
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -69,39 +84,34 @@ app.post('/api/claude', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // TWILIO SMS
 // ═══════════════════════════════════════════════════════════════
-app.post('/send-sms', async (req, res) => {
-  const { to, body, from } = req.body;
+app.post('/send-sms', requireCallerAuth, async (req, res) => {
+  const parsed = security.validateDirectSms(req.body, process.env);
+  if (!parsed.ok) return res.status(parsed.status).json({ success: false, error: parsed.error });
+  if (!security.takeSmsSlot(req, parsed.to)) {
+    return res.status(429).json({ success: false, error: 'Too many messages. Try again later.' });
+  }
   try {
-    const client = getClient();
-    const message = await client.messages.create({
-      body,
-      from: from || process.env.TWILIO_FROM_NUMBER,
-      to,
-    });
+    const message = await sendTwilioSms({ body: parsed.body, from: parsed.from, to: parsed.to });
     res.json({ success: true, sid: message.sid });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(500).json({ success: false, error: 'SMS was not sent' });
   }
 });
 
 // ═══════════════════════════════════════════════════════════════
 // OS SYNC
 // ═══════════════════════════════════════════════════════════════
-app.post('/sheets-write', async (req, res) => {
+app.post('/sheets-write', requireCallerAuth, async (req, res) => {
   try {
     const appsScriptUrl = process.env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not set' });
-    const sharedSecret = process.env.SHARED_SECRET;
-    if (sharedSecret) {
-      const incoming = req.headers['x-shared-secret'] || req.body?.secret;
-      if (incoming !== sharedSecret) return res.status(401).json({ success: false, error: 'Unauthorized' });
-    }
+    if (req.body && typeof req.body === 'object') delete req.body.secret;
     const response = await fetch(appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body), redirect: 'follow' });
     const text = await response.text();
     let data; try { data = JSON.parse(text); } catch { data = { raw: text }; }
     res.status(response.status).json({ success: response.ok, ...data });
   } catch (err) {
-    console.error('sheets-write error:', err.message);
+    console.error('sheets-write error');
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -109,7 +119,7 @@ app.post('/sheets-write', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // PATIENT EHR
 // ═══════════════════════════════════════════════════════════════
-app.post('/ehr/save', async (req, res) => {
+app.post('/ehr/save', requireChartAuth, async (req, res) => {
   try {
     const appsScriptUrl = process.env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
@@ -125,7 +135,7 @@ app.post('/ehr/save', async (req, res) => {
   }
 });
 
-app.get('/ehr/load/:patientId', async (req, res) => {
+app.get('/ehr/load/:patientId', requireChartAuth, async (req, res) => {
   try {
     const appsScriptUrl = process.env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
@@ -138,7 +148,7 @@ app.get('/ehr/load/:patientId', async (req, res) => {
   }
 });
 
-app.get('/ehr/all', async (req, res) => {
+app.get('/ehr/all', requireChartAuth, async (req, res) => {
   try {
     const appsScriptUrl = process.env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
@@ -151,7 +161,7 @@ app.get('/ehr/all', async (req, res) => {
   }
 });
 
-app.delete('/ehr/delete/:patientId', async (req, res) => {
+app.delete('/ehr/delete/:patientId', requireChartAuth, async (req, res) => {
   try {
     const appsScriptUrl = process.env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
@@ -167,15 +177,22 @@ app.delete('/ehr/delete/:patientId', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // GHL OAUTH
 // ═══════════════════════════════════════════════════════════════
-app.get('/ghl/auth', (req, res) => {
+app.get('/ghl/auth', oauthLimiter, (req, res) => {
+  if (!security.setupTokenMatches(req)) return res.status(401).json({ success: false, error: 'Unauthorized' });
   const clientId = process.env.GHL_CLIENT_ID;
   const redirectUri = process.env.GHL_REDIRECT_URI || 'https://synvia-backend.onrender.com/ghl/callback';
   const scope = 'contacts.readonly contacts.write conversations/message.write workflows.readonly calendars/events.readonly locations.readonly';
-  res.redirect(`https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&client_id=${clientId}&scope=${encodeURIComponent(scope)}`);
+  const state = security.issueOauthState();
+  security.setOauthStateCookie(res, state);
+  res.redirect(`https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&client_id=${clientId}&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(state)}`);
 });
 
 app.get('/ghl/callback', async (req, res) => {
-  const { code } = req.query;
+  const { code, state } = req.query;
+  const cookieState = security.readCookie(req, 'ghl_oauth_state');
+  if (!security.consumeOauthState(typeof state === 'string' ? state : '', cookieState)) {
+    return res.status(403).json({ success: false, error: 'Unauthorized' });
+  }
   if (!code) return res.status(400).send('No code received from GHL');
   try {
     const resp = await fetch('https://services.leadconnectorhq.com/oauth/token', {
@@ -191,9 +208,9 @@ app.get('/ghl/callback', async (req, res) => {
       global.GHL_TOKEN_EXPIRY = Date.now() + (data.expires_in * 1000);
       res.send(`<html><body style="font-family:sans-serif;padding:40px;background:#0F1E3D;color:#F5F1E8"><h2 style="color:#C9A961">✓ GHL Connected</h2><p>Location: ${global.GHL_LOCATION_ID}</p><a href="https://synviajointandspine.netlify.app" style="color:#18B6C8">← Return to SYNVIA OS</a></body></html>`);
     } else {
-      res.status(400).json({ error: 'Token exchange failed', details: data });
+      res.status(400).json({ error: 'Token exchange failed' });
     }
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Token exchange failed' }); }
 });
 
 async function refreshGHLToken() {
@@ -209,45 +226,84 @@ async function refreshGHLToken() {
 async function ghlApi(p, opts = {}) {
   if (global.GHL_TOKEN_EXPIRY && Date.now() > global.GHL_TOKEN_EXPIRY - 300000) await refreshGHLToken();
   if (!global.GHL_ACCESS_TOKEN) throw new Error('GHL not connected');
-  const res = await fetch('https://services.leadconnectorhq.com' + p, { headers: { 'Authorization': 'Bearer ' + global.GHL_ACCESS_TOKEN, 'Content-Type': 'application/json', 'Version': '2021-07-28', ...opts.headers }, ...opts });
+  const res = await ghlFetcher('https://services.leadconnectorhq.com' + p, { headers: { 'Authorization': 'Bearer ' + global.GHL_ACCESS_TOKEN, 'Content-Type': 'application/json', 'Version': '2021-07-28', ...opts.headers }, ...opts });
   if (!res.ok) { const txt = await res.text().catch(() => ''); throw new Error(`GHL ${res.status}: ${txt.slice(0, 200)}`); }
   return res.json();
 }
 
-app.post('/ghl/action', async (req, res) => {
-  const { type, contact_phone, contact_email, contact_name } = req.body;
+app.post('/ghl/action', actionLimiter, requireCallerAuth, async (req, res) => {
+  const body = req.body || {};
+  const type = typeof body.type === 'string' ? body.type : '';
   const locId = global.GHL_LOCATION_ID || process.env.GHL_LOCATION_ID;
   try {
+    let sms = null;
+    let searchVal = null;
+    if (type === 'send_sms') {
+      sms = security.validateGhlSendSms(body);
+      if (!sms.ok) return res.status(400).json({ success: false, error: sms.error });
+      if (!security.takeSmsSlot(req, sms.recipientKey)) {
+        return res.status(429).json({ success: false, error: 'Too many messages. Try again later.' });
+      }
+      searchVal = sms.lookup;
+    } else {
+      const rawSearch = [body.contact_phone, body.contact_email].find((value) => typeof value === 'string' && value.trim());
+      searchVal = rawSearch ? rawSearch.trim().slice(0, 200) : null;
+    }
     let contactId = null;
-    const searchVal = contact_phone || contact_email;
-    if (searchVal) { const s = await ghlApi(`/contacts/?locationId=${locId}&query=${encodeURIComponent(searchVal)}&limit=1`); contactId = (s.contacts || [])[0]?.id || null; }
-    if (!contactId && type !== 'test') return res.status(404).json({ success: false, error: `Contact not found: ${searchVal}` });
+    let searched = null;
+    if (searchVal) {
+      searched = await ghlApi(`/contacts/?locationId=${locId}&query=${encodeURIComponent(searchVal)}&limit=1`);
+      contactId = (searched.contacts || [])[0]?.id || null;
+    }
+    if (!contactId && type !== 'test') return res.status(404).json({ success: false, error: 'Contact not found' });
     let result = {};
     switch (type) {
       case 'test': result = { message: 'GHL connection working', timestamp: new Date().toISOString() }; break;
-      case 'move_stage': { await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: [req.body.new_stage] }) }); result = { success: true }; break; }
-      case 'fire_workflow': { const wfId = process.env['GHL_WF_' + req.body.workflow.toUpperCase()]; if (!wfId) return res.status(400).json({ success: false, error: 'Workflow env var not set' }); await ghlApi(`/contacts/${contactId}/workflow/${wfId}`, { method: 'POST', body: JSON.stringify({}) }); result = { success: true }; break; }
-      case 'send_sms': { await ghlApi('/conversations/messages', { method: 'POST', body: JSON.stringify({ type: 'SMS', contactId, message: req.body.message }) }); result = { success: true }; break; }
-      case 'add_note': { await ghlApi(`/contacts/${contactId}/notes`, { method: 'POST', body: JSON.stringify({ body: req.body.note }) }); result = { success: true }; break; }
-      case 'add_tag': { const c = await ghlApi(`/contacts/${contactId}`); await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: [...new Set([...(c.contact?.tags || []), req.body.tag])] }) }); result = { success: true }; break; }
-      case 'remove_tag': { const c = await ghlApi(`/contacts/${contactId}`); await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: (c.contact?.tags || []).filter(t => t !== req.body.tag) }) }); result = { success: true }; break; }
-      case 'get_contacts': { result = await ghlApi(`/contacts/?locationId=${locId}&limit=${req.body.limit||100}${req.body.query?'&query='+encodeURIComponent(req.body.query):''}`); break; }
+      case 'move_stage': { await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: [body.new_stage] }) }); result = { success: true }; break; }
+      case 'fire_workflow': {
+        const name = typeof body.workflow === 'string' ? body.workflow : '';
+        if (!/^[A-Za-z0-9_]{1,40}$/.test(name)) return res.status(400).json({ success: false, error: 'Invalid workflow' });
+        const wfId = process.env['GHL_WF_' + name.toUpperCase()];
+        if (!wfId) return res.status(400).json({ success: false, error: 'Workflow env var not set' });
+        await ghlApi(`/contacts/${contactId}/workflow/${wfId}`, { method: 'POST', body: JSON.stringify({}) });
+        result = { success: true };
+        break;
+      }
+      case 'send_sms': {
+        let contact = (searched.contacts || [])[0] || null;
+        if (!security.contactMatchesLookup(contact, sms)) {
+          const full = await ghlApi(`/contacts/${contactId}`);
+          contact = full.contact || full;
+        }
+        if (!security.contactMatchesLookup(contact, sms)) return res.status(404).json({ success: false, error: 'Contact not found' });
+        await ghlApi('/conversations/messages', { method: 'POST', body: JSON.stringify({ type: 'SMS', contactId, message: sms.message }) });
+        result = { success: true };
+        break;
+      }
+      case 'add_note': { await ghlApi(`/contacts/${contactId}/notes`, { method: 'POST', body: JSON.stringify({ body: body.note }) }); result = { success: true }; break; }
+      case 'add_tag': { const c = await ghlApi(`/contacts/${contactId}`); await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: [...new Set([...(c.contact?.tags || []), body.tag])] }) }); result = { success: true }; break; }
+      case 'remove_tag': { const c = await ghlApi(`/contacts/${contactId}`); await ghlApi(`/contacts/${contactId}`, { method: 'PUT', body: JSON.stringify({ tags: (c.contact?.tags || []).filter(t => t !== body.tag) }) }); result = { success: true }; break; }
+      case 'get_contacts': { result = await ghlApi(`/contacts/?locationId=${locId}&limit=${body.limit||100}${body.query?'&query='+encodeURIComponent(body.query):''}`); break; }
       case 'get_appointments': { const today = new Date().toISOString().split('T')[0]; const end = new Date(Date.now()+14*86400000).toISOString().split('T')[0]; result = await ghlApi(`/calendars/events?locationId=${locId}&startTime=${today}&endTime=${end}&limit=50`); break; }
       case 'get_workflows': { result = await ghlApi(`/workflows/?locationId=${locId}`); break; }
-      default: return res.status(400).json({ success: false, error: `Unknown action: ${type}` });
+      default: return res.status(400).json({ success: false, error: 'Unknown action' });
     }
     res.json({ success: true, type, result });
-  } catch (err) { console.error('GHL action error:', err.message); res.status(500).json({ success: false, error: err.message }); }
+  } catch (err) {
+    console.error('GHL action error');
+    const safe = err && (err.message === 'GHL not connected' || err.message === 'Workflow env var not set') ? err.message : 'Action failed';
+    res.status(500).json({ success: false, error: safe });
+  }
 });
 
-app.get('/ghl/status', (req, res) => {
+app.get('/ghl/status', requireCallerAuth, (req, res) => {
   res.json({ connected: !!global.GHL_ACCESS_TOKEN, locationId: global.GHL_LOCATION_ID || null, tokenExpiry: global.GHL_TOKEN_EXPIRY ? new Date(global.GHL_TOKEN_EXPIRY).toISOString() : null });
 });
 
 // ═══════════════════════════════════════════════════════════════
 // INTAKE SUBMIT (original)
 // ═══════════════════════════════════════════════════════════════
-app.post('/intake-submit', async (req, res) => {
+app.post('/intake-submit', intakeLimiter, async (req, res) => {
   try {
     const payload = { type: 'INTAKE_SUBMISSION', status: 'UNREAD', submittedAt: new Date().toISOString(), source: 'synviaintakeform.netlify.app', patient: req.body };
     const scriptUrl = process.env.APPS_SCRIPT_URL;
@@ -261,10 +317,10 @@ app.post('/intake-submit', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // INTAKE PDF — SJS PDF → email
 // ═══════════════════════════════════════════════════════════════
-app.post('/intake-pdf', async (req, res) => {
+app.post('/intake-pdf', intakeLimiter, async (req, res) => {
   try {
     const data = req.body;
-    console.log(`[intake-pdf] Received: ${data.firstName} ${data.lastName}`);
+    console.log('[intake-pdf] Received submission');
 
     if (!generateIntakePDF) return res.status(500).json({ success: false, error: 'PDF generator not loaded' });
     if (!LOGO_BUFFER) return res.status(500).json({ success: false, error: 'Logo file not found' });
@@ -284,7 +340,7 @@ app.post('/intake-pdf', async (req, res) => {
       attachments: [{ content: pdfBuffer.toString('base64'), filename: `SYNVIA_Intake_${patientName.replace(/\s+/g,'_')}.pdf`, type: 'application/pdf', disposition: 'attachment' }],
     }, sgMail, data.receiptId);
 
-    console.log(`[intake-pdf] Email sent for ${patientName}`);
+    console.log('[intake-pdf] Email sent');
 
     const scriptUrl = process.env.APPS_SCRIPT_URL;
     if (scriptUrl) {
@@ -294,7 +350,7 @@ app.post('/intake-pdf', async (req, res) => {
 
     res.json({ success: true, message: `Intake PDF emailed for ${patientName}` });
   } catch (err) {
-    console.error('[intake-pdf] Error:', err.message);
+    console.error('[intake-pdf] Error');
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -351,13 +407,7 @@ function toMonthKey(dateStr) {
 // Returns aggregated revenue derived from all patient JSON files.
 // Used by the Revenue Dashboard for EHR-side ground truth.
 // ────────────────────────────────────────────────────────────
-app.get('/revenue/summary', (req, res) => {
-  // Optional API key check (same key as EHR routes)
-  const key = req.headers['x-api-key'] || req.query.key;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
+app.get('/revenue/summary', requireChartAuth, (req, res) => {
   try {
     const patients = getAllPatients();
     let grandTotal = 0;
@@ -438,12 +488,7 @@ app.get('/revenue/summary', (req, res) => {
 // Returns revenue detail for a single patient by name-slug or DOB key.
 // id format: "firstname-lastname-YYYYMMDD"  (same as filename without .json)
 // ────────────────────────────────────────────────────────────
-app.get('/revenue/patient/:id', (req, res) => {
-  const key = req.headers['x-api-key'] || req.query.key;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
+app.get('/revenue/patient/:id', requireChartAuth, (req, res) => {
   const filePath = `/data/patients/${req.params.id}.json`;
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'Patient not found' });
@@ -475,11 +520,7 @@ app.get('/revenue/patient/:id', (req, res) => {
 // Body: { month, label, amount, source, apiKey }
 // Appended to /data/revenue_manual.json
 // ────────────────────────────────────────────────────────────
-app.post('/revenue/manual', (req, res) => {
-  const key = req.headers['x-api-key'] || req.body?.apiKey;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+app.post('/revenue/manual', requireChartAuth, (req, res) => {
   const { month, label, amount, source } = req.body || {};
   if (!amount || isNaN(Number(amount))) {
     return res.status(400).json({ error: 'amount is required and must be numeric' });
@@ -493,8 +534,14 @@ app.post('/revenue/manual', (req, res) => {
   entries.push(entry);
   fs.writeFileSync(manualFile, JSON.stringify(entries, null, 2));
   res.json({ ok: true, entry });
-});app.listen(PORT, () => {
-  console.log(`SYNVIA Backend running on port ${PORT}`);
 });
+
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`SYNVIA Backend running on port ${PORT}`);
+  });
+}
+
+module.exports = { app, setSmsSender, setGhlFetcher };
 
 
