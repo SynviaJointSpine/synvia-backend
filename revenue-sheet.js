@@ -1,17 +1,16 @@
 const {createHash,createHmac}=require('node:crypto');
-const AUTH_URL='https://tuxqiqqwqahnrpflpfug.supabase.co/auth/v1/user';
-const PUBLIC_KEY='sb_publishable_InpeStVGNbeYfmHQnoJD4A_CT_kIbTH';
+const {verifySupabaseAccessToken,staffEmailAllowed}=require('./security');
 function installRevenueSheet(app,env=process.env,fetcher=fetch){
   let cache=null, pending=null;
   app.post('/revenue/sheet-live',async(req,res)=>{
     res.set('Cache-Control','no-store');
     try{
-      const authorization=req.get('authorization')||'';
-      if(!/^Bearer [A-Za-z0-9_.-]+$/.test(authorization)) return res.status(401).json({error:'Sign in to SYNVIA OS'});
-      const auth=await fetcher(AUTH_URL,{headers:{authorization,apikey:PUBLIC_KEY},signal:AbortSignal.timeout(10000)});
-      if(!auth.ok) return res.status(401).json({error:'Sign in to SYNVIA OS'});
-      const user=await auth.json();
-      if(!user.id) return res.status(401).json({error:'Sign in to SYNVIA OS'});
+      const token=((req.get('authorization')||'').match(/^Bearer\s+(\S+)$/i)||[])[1];
+      if(!token) return res.status(401).json({error:'Sign in to SYNVIA OS'});
+      let user;
+      try { user=await verifySupabaseAccessToken(token,env,fetcher); }
+      catch(e){ if(e && e.code==='UNCONFIGURED') return res.status(401).json({error:'Sign in to SYNVIA OS'}); throw e; }
+      if(!user || !user.id || !staffEmailAllowed(user.email,env)) return res.status(401).json({error:'Sign in to SYNVIA OS'});
       if(cache && Date.now()-Date.parse(cache.fetched_at)<45000) return res.json(cache);
       if(!pending) pending=(async()=>{
         const payload=JSON.stringify({operation:'revenue_read'}),issuedAt=Math.floor(Date.now()/1000);

@@ -1,11 +1,23 @@
 const express = require('express');
-const cors = require('cors');
 const twilio = require('twilio');
+const security = require('../security');
 
+// Legacy SMS process. Render starts repo-root server.js, not this file.
+// The same origin allowlist, staff auth, and Twilio signature checks apply
+// so this copy is not an open relay if it is launched by mistake.
 const app = express();
-app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(security.originGuard());
+app.use(security.createCors());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: false, limit: '1mb' }));
+
+const staff = security.requireStaff();
+const smsLimit = security.createRateLimiter(process.env, {
+  name: 'sms', maxEnv: 'SMS_RATE_LIMIT_MAX', windowEnv: 'SMS_RATE_LIMIT_WINDOW_MS', max: 60, windowMs: 10 * 60 * 1000,
+});
+const twilioWebhook = security.requireTwilioSignature();
 
 const PORT = process.env.PORT || 3000;
 
@@ -20,7 +32,7 @@ app.get('/', (req, res) => {
 });
 
 // Send SMS to a lead
-app.post('/send-sms', async (req, res) => {
+app.post('/send-sms', smsLimit, staff, async (req, res) => {
   const { to, body } = req.body;
   if (!to || !body) return res.status(400).json({ error: 'Missing to or body' });
   try {
@@ -36,7 +48,7 @@ app.post('/send-sms', async (req, res) => {
 });
 
 // HOT lead alert — SMS + email
-app.post('/notify', async (req, res) => {
+app.post('/notify', smsLimit, staff, async (req, res) => {
   const lead = req.body;
   const results = {};
 
@@ -105,7 +117,7 @@ app.post('/notify', async (req, res) => {
 });
 
 // Receive inbound SMS from Twilio webhook
-app.post('/inbound-sms', (req, res) => {
+app.post('/inbound-sms', twilioWebhook, (req, res) => {
   const { From, Body } = req.body;
   console.log(`Inbound SMS from ${From}: ${Body}`);
   // Just acknowledge — CRM polls for new messages
@@ -113,4 +125,8 @@ app.post('/inbound-sms', (req, res) => {
   res.send('<Response></Response>');
 });
 
-app.listen(PORT, () => console.log(`SYNVIA backend running on port ${PORT}`));
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`SYNVIA backend running on port ${PORT}`));
+}
+
+module.exports = app;

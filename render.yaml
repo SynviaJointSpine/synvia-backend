@@ -17,3 +17,25 @@ services:
         sync: false
       - key: SENDGRID_API_KEY
         sync: false
+      # false logs unauthenticated protected calls; true rejects them.
+      # Leave false on the first deploy, then set true after front ends send tokens.
+      - key: AUTH_ENFORCE
+        sync: false
+      # Comma-separated browser origins. Unset keeps the built-in clinic allowlist.
+      # When set, the value replaces that list.
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: STAFF_API_KEY
+        sync: false
+      - key: EHR_API_KEY
+        sync: false
+      - key: SHARED_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: STAFF_EMAILS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
