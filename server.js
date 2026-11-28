@@ -1,20 +1,12 @@
 const express = require('express');
-const cors = require('cors');
 const twilio = require('twilio');
 const sgMail = require('@sendgrid/mail');
 const path = require('path');
 const fs = require('fs');
 const { sendIntakeMail } = require('./intake-mailer');
-
-const app = express();
-app.use(cors());
-require('./revenue-sheet').installRevenueSheet(app);
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
+const security = require('./security');
 
 const PORT = process.env.PORT || 3000;
-
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
 
 // Load PDF generator and logo lazily so startup never crashes
 let generateIntakePDF = null;
@@ -40,7 +32,34 @@ const getClient = () => twilio(
   process.env.TWILIO_AUTH_TOKEN
 );
 
-// ── Health check ──────────────────────────────────────────────
+function createApp(options = {}) {
+  const env = options.env || process.env;
+  const fetcher = options.fetcher || fetch;
+  const oauthStates = security.createStateStore();
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(security.originGuard(env));
+  app.use(security.createCors(env));
+  require('./revenue-sheet').installRevenueSheet(app, env, fetcher);
+  app.use(express.json({ limit: '4mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '4mb' }));
+  if (env.SENDGRID_API_KEY) sgMail.setApiKey(env.SENDGRID_API_KEY);
+
+  const staff = security.requireStaff({ env, fetcher });
+  const staffRevenue = security.requireStaff({ env, fetcher, legacyEnforceEnv: ['EHR_API_KEY'] });
+  const staffSheets = security.requireStaff({ env, fetcher, legacyEnforceEnv: ['SHARED_SECRET'] });
+  const smsLimit = security.createRateLimiter(env, {
+    name: 'sms', maxEnv: 'SMS_RATE_LIMIT_MAX', windowEnv: 'SMS_RATE_LIMIT_WINDOW_MS', max: 60, windowMs: 10 * 60 * 1000,
+  });
+  const aiLimit = security.createRateLimiter(env, {
+    name: 'ai', maxEnv: 'AI_RATE_LIMIT_MAX', windowEnv: 'AI_RATE_LIMIT_WINDOW_MS', max: 30, windowMs: 10 * 60 * 1000,
+  });
+  const intakeLimit = security.createRateLimiter(env, {
+    name: 'intake', maxEnv: 'INTAKE_RATE_LIMIT_MAX', windowEnv: 'INTAKE_RATE_LIMIT_WINDOW_MS', max: 30, windowMs: 10 * 60 * 1000,
+  });
+
+// ── Health check (public) ─────────────────────────────────────
 app.get('/', (req, res) => {
   res.json({ status: 'SYNVIA SMS Backend running', time: new Date().toISOString() });
 });
@@ -48,13 +67,13 @@ app.get('/', (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // ANTHROPIC PROXY
 // ═══════════════════════════════════════════════════════════════
-app.post('/api/claude', async (req, res) => {
+app.post('/api/claude', aiLimit, staff, async (req, res) => {
   try {
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'x-api-key': env.ANTHROPIC_API_KEY,
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify(req.body),
@@ -69,7 +88,7 @@ app.post('/api/claude', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // TWILIO SMS
 // ═══════════════════════════════════════════════════════════════
-app.post('/send-sms', async (req, res) => {
+app.post('/send-sms', smsLimit, staff, async (req, res) => {
   const { to, body, from } = req.body;
   try {
     const client = getClient();
@@ -87,15 +106,10 @@ app.post('/send-sms', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // OS SYNC
 // ═══════════════════════════════════════════════════════════════
-app.post('/sheets-write', async (req, res) => {
+app.post('/sheets-write', staffSheets, async (req, res) => {
   try {
-    const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+    const appsScriptUrl = env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not set' });
-    const sharedSecret = process.env.SHARED_SECRET;
-    if (sharedSecret) {
-      const incoming = req.headers['x-shared-secret'] || req.body?.secret;
-      if (incoming !== sharedSecret) return res.status(401).json({ success: false, error: 'Unauthorized' });
-    }
     const response = await fetch(appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(req.body), redirect: 'follow' });
     const text = await response.text();
     let data; try { data = JSON.parse(text); } catch { data = { raw: text }; }
@@ -109,9 +123,9 @@ app.post('/sheets-write', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // PATIENT EHR
 // ═══════════════════════════════════════════════════════════════
-app.post('/ehr/save', async (req, res) => {
+app.post('/ehr/save', staff, async (req, res) => {
   try {
-    const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+    const appsScriptUrl = env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
     const { patientId, patientMeta, chartData, soapSessions, evalSessions } = req.body;
     if (!patientId) return res.status(400).json({ success: false, error: 'patientId required' });
@@ -125,9 +139,9 @@ app.post('/ehr/save', async (req, res) => {
   }
 });
 
-app.get('/ehr/load/:patientId', async (req, res) => {
+app.get('/ehr/load/:patientId', staff, async (req, res) => {
   try {
-    const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+    const appsScriptUrl = env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
     const response = await fetch(appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'EHR_LOAD', patientId: req.params.patientId }), redirect: 'follow' });
     const text = await response.text();
@@ -138,9 +152,9 @@ app.get('/ehr/load/:patientId', async (req, res) => {
   }
 });
 
-app.get('/ehr/all', async (req, res) => {
+app.get('/ehr/all', staff, async (req, res) => {
   try {
-    const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+    const appsScriptUrl = env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
     const response = await fetch(appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'EHR_LOAD_ALL' }), redirect: 'follow' });
     const text = await response.text();
@@ -151,9 +165,9 @@ app.get('/ehr/all', async (req, res) => {
   }
 });
 
-app.delete('/ehr/delete/:patientId', async (req, res) => {
+app.delete('/ehr/delete/:patientId', staff, async (req, res) => {
   try {
-    const appsScriptUrl = process.env.APPS_SCRIPT_URL;
+    const appsScriptUrl = env.APPS_SCRIPT_URL;
     if (!appsScriptUrl) return res.status(500).json({ success: false, error: 'APPS_SCRIPT_URL not configured' });
     const response = await fetch(appsScriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'EHR_DELETE', patientId: req.params.patientId }), redirect: 'follow' });
     const text = await response.text();
@@ -167,14 +181,22 @@ app.delete('/ehr/delete/:patientId', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // GHL OAUTH
 // ═══════════════════════════════════════════════════════════════
-app.get('/ghl/auth', (req, res) => {
-  const clientId = process.env.GHL_CLIENT_ID;
-  const redirectUri = process.env.GHL_REDIRECT_URI || 'https://synvia-backend.onrender.com/ghl/callback';
+app.get('/ghl/auth', staff, (req, res) => {
+  const clientId = env.GHL_CLIENT_ID;
+  const redirectUri = env.GHL_REDIRECT_URI || 'https://synvia-backend.onrender.com/ghl/callback';
   const scope = 'contacts.readonly contacts.write conversations/message.write workflows.readonly calendars/events.readonly locations.readonly';
-  res.redirect(`https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&client_id=${clientId}&scope=${encodeURIComponent(scope)}`);
+  const state = oauthStates.issue();
+  res.redirect(`https://marketplace.gohighlevel.com/oauth/chooselocation?response_type=code&redirect_uri=${encodeURIComponent(redirectUri)}&client_id=${clientId}&scope=${encodeURIComponent(scope)}&state=${encodeURIComponent(state)}`);
 });
 
+// Browser redirect from HighLevel. Stays reachable without an Authorization
+// header. When AUTH_ENFORCE=true the state issued by /ghl/auth is required.
 app.get('/ghl/callback', async (req, res) => {
+  const stateOk = oauthStates.consume(String(req.query.state || ''));
+  if (!stateOk) {
+    console.warn('[auth] result=invalid_oauth_state enforce=' + (security.isAuthEnforced(env) ? 'true' : 'false') + ' method=GET route=/ghl/callback');
+    if (security.isAuthEnforced(env)) return res.status(403).send('Invalid OAuth state');
+  }
   const { code } = req.query;
   if (!code) return res.status(400).send('No code received from GHL');
   try {
@@ -189,9 +211,11 @@ app.get('/ghl/callback', async (req, res) => {
       global.GHL_REFRESH_TOKEN = data.refresh_token;
       global.GHL_LOCATION_ID = data.locationId || process.env.GHL_LOCATION_ID;
       global.GHL_TOKEN_EXPIRY = Date.now() + (data.expires_in * 1000);
-      res.send(`<html><body style="font-family:sans-serif;padding:40px;background:#0F1E3D;color:#F5F1E8"><h2 style="color:#C9A961">✓ GHL Connected</h2><p>Location: ${global.GHL_LOCATION_ID}</p><a href="https://synviajointandspine.netlify.app" style="color:#18B6C8">← Return to SYNVIA OS</a></body></html>`);
+      const locationLabel = String(global.GHL_LOCATION_ID || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      res.send(`<html><body style="font-family:sans-serif;padding:40px;background:#0F1E3D;color:#F5F1E8"><h2 style="color:#C9A961">✓ GHL Connected</h2><p>Location: ${locationLabel}</p><a href="https://www.synviajointandspine.com" style="color:#18B6C8">← Return to SYNVIA</a></body></html>`);
     } else {
-      res.status(400).json({ error: 'Token exchange failed', details: data });
+      console.error('[auth] GHL token exchange failed', data && (data.error || data.error_description) ? (data.error || data.error_description) : 'no token');
+      res.status(400).json({ error: 'Token exchange failed' });
     }
   } catch (err) { res.status(500).json({ error: err.message }); }
 });
@@ -214,7 +238,7 @@ async function ghlApi(p, opts = {}) {
   return res.json();
 }
 
-app.post('/ghl/action', async (req, res) => {
+app.post('/ghl/action', smsLimit, staff, async (req, res) => {
   const { type, contact_phone, contact_email, contact_name } = req.body;
   const locId = global.GHL_LOCATION_ID || process.env.GHL_LOCATION_ID;
   try {
@@ -240,17 +264,19 @@ app.post('/ghl/action', async (req, res) => {
   } catch (err) { console.error('GHL action error:', err.message); res.status(500).json({ success: false, error: err.message }); }
 });
 
-app.get('/ghl/status', (req, res) => {
+app.get('/ghl/status', staff, (req, res) => {
   res.json({ connected: !!global.GHL_ACCESS_TOKEN, locationId: global.GHL_LOCATION_ID || null, tokenExpiry: global.GHL_TOKEN_EXPIRY ? new Date(global.GHL_TOKEN_EXPIRY).toISOString() : null });
 });
 
 // ═══════════════════════════════════════════════════════════════
 // INTAKE SUBMIT (original)
 // ═══════════════════════════════════════════════════════════════
-app.post('/intake-submit', async (req, res) => {
+// Public patient form. Anonymous visitors submit it, so it is not behind
+// staff auth. Origin allowlist and the intake rate limit still apply.
+app.post('/intake-submit', intakeLimit, async (req, res) => {
   try {
     const payload = { type: 'INTAKE_SUBMISSION', status: 'UNREAD', submittedAt: new Date().toISOString(), source: 'synviaintakeform.netlify.app', patient: req.body };
-    const scriptUrl = process.env.APPS_SCRIPT_URL;
+    const scriptUrl = env.APPS_SCRIPT_URL;
     if (!scriptUrl) return res.status(500).json({ success: false, message: 'APPS_SCRIPT_URL not configured' });
     const scriptRes = await fetch(scriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     if (!scriptRes.ok) { const errText = await scriptRes.text(); return res.status(502).json({ success: false, detail: errText }); }
@@ -261,7 +287,7 @@ app.post('/intake-submit', async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 // INTAKE PDF — SJS PDF → email
 // ═══════════════════════════════════════════════════════════════
-app.post('/intake-pdf', async (req, res) => {
+app.post('/intake-pdf', intakeLimit, async (req, res) => {
   try {
     const data = req.body;
     console.log(`[intake-pdf] Received: ${data.firstName} ${data.lastName}`);
@@ -286,7 +312,7 @@ app.post('/intake-pdf', async (req, res) => {
 
     console.log(`[intake-pdf] Email sent for ${patientName}`);
 
-    const scriptUrl = process.env.APPS_SCRIPT_URL;
+    const scriptUrl = env.APPS_SCRIPT_URL;
     if (scriptUrl) {
       fetch(scriptUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: 'INTAKE_SUBMISSION', status: 'UNREAD', submittedAt: new Date().toISOString(), source: 'synviaintakeform.netlify.app', patient: data }) })
         .catch(e => console.error('[intake-pdf] Apps Script error:', e.message));
@@ -351,13 +377,7 @@ function toMonthKey(dateStr) {
 // Returns aggregated revenue derived from all patient JSON files.
 // Used by the Revenue Dashboard for EHR-side ground truth.
 // ────────────────────────────────────────────────────────────
-app.get('/revenue/summary', (req, res) => {
-  // Optional API key check (same key as EHR routes)
-  const key = req.headers['x-api-key'] || req.query.key;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
+app.get('/revenue/summary', staffRevenue, (req, res) => {
   try {
     const patients = getAllPatients();
     let grandTotal = 0;
@@ -438,12 +458,7 @@ app.get('/revenue/summary', (req, res) => {
 // Returns revenue detail for a single patient by name-slug or DOB key.
 // id format: "firstname-lastname-YYYYMMDD"  (same as filename without .json)
 // ────────────────────────────────────────────────────────────
-app.get('/revenue/patient/:id', (req, res) => {
-  const key = req.headers['x-api-key'] || req.query.key;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
-
+app.get('/revenue/patient/:id', staffRevenue, (req, res) => {
   const filePath = `/data/patients/${req.params.id}.json`;
   if (!fs.existsSync(filePath)) {
     return res.status(404).json({ error: 'Patient not found' });
@@ -475,11 +490,7 @@ app.get('/revenue/patient/:id', (req, res) => {
 // Body: { month, label, amount, source, apiKey }
 // Appended to /data/revenue_manual.json
 // ────────────────────────────────────────────────────────────
-app.post('/revenue/manual', (req, res) => {
-  const key = req.headers['x-api-key'] || req.body?.apiKey;
-  if (process.env.EHR_API_KEY && key !== process.env.EHR_API_KEY) {
-    return res.status(401).json({ error: 'Unauthorized' });
-  }
+app.post('/revenue/manual', staffRevenue, (req, res) => {
   const { month, label, amount, source } = req.body || {};
   if (!amount || isNaN(Number(amount))) {
     return res.status(400).json({ error: 'amount is required and must be numeric' });
@@ -493,8 +504,19 @@ app.post('/revenue/manual', (req, res) => {
   entries.push(entry);
   fs.writeFileSync(manualFile, JSON.stringify(entries, null, 2));
   res.json({ ok: true, entry });
-});app.listen(PORT, () => {
-  console.log(`SYNVIA Backend running on port ${PORT}`);
 });
+
+  return app;
+}
+
+if (require.main === module) {
+  const app = createApp();
+  app.listen(PORT, () => {
+    console.log(`SYNVIA Backend running on port ${PORT}`);
+    console.warn(security.startupSummary(process.env));
+  });
+}
+
+module.exports = { createApp };
 
 
