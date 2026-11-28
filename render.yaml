@@ -17,3 +17,17 @@ services:
         sync: false
       - key: SENDGRID_API_KEY
         sync: false
+      - key: ACTION_WEBHOOK_SECRET
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: SMS_ALLOWED_NUMBERS
+        sync: false
+      - key: SMS_ALLOW_ARBITRARY_RECIPIENTS
+        sync: false
+      - key: PUBLIC_BASE_URL
+        sync: false
