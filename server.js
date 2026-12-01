@@ -493,7 +493,11 @@ app.post('/revenue/manual', (req, res) => {
   entries.push(entry);
   fs.writeFileSync(manualFile, JSON.stringify(entries, null, 2));
   res.json({ ok: true, entry });
-});app.listen(PORT, () => {
+});
+
+require('./consultation/install').install(app);
+
+app.listen(PORT, () => {
   console.log(`SYNVIA Backend running on port ${PORT}`);
 });
 

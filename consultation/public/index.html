@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Request a free consultation with SYNVIA Joint & Spine in Frisco. Talk through knee, hip, shoulder, or spine pain and what you want to get back to doing.">
+<title>Request a Free Consultation | SYNVIA Joint & Spine</title>
+<style>
+  :root {
+    --ink: #19283e;
+    --navy: #173658;
+    --deep: #102b4b;
+    --muted: #47566b;
+    --gold: #bd9460;
+    --gold-ink: #70582f;
+    --line: #d5dde8;
+    --silver: #e7edf4;
+    --glass: linear-gradient(155deg, #ffffff 0%, #ffffffc7 100%);
+    --shadow: 0 18px 50px #263f6514, inset 0 1px 0 #fff, inset 0 0 0 1px #e6edf5;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    background:
+      radial-gradient(ellipse at 4% -8%, #e6eefb 0, transparent 42%),
+      radial-gradient(ellipse at 100% 12%, #e8eef8 0, transparent 38%),
+      #f7f9fc;
+    font: 16px/1.5 Inter, "Segoe UI", system-ui, sans-serif;
+  }
+  a { color: inherit; }
+  header, footer, main { width: min(1120px, calc(100% - 28px)); margin: auto; }
+  header, footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 72px; color: var(--muted); }
+  .brand { font: 650 1.25rem Georgia, serif; letter-spacing: .14em; color: var(--ink); text-decoration: none; }
+  .brand span { display: block; color: var(--gold-ink); font: 750 .58rem system-ui, sans-serif; letter-spacing: .16em; }
+  header a.phone, footer a { color: var(--navy); font-weight: 700; text-decoration: none; white-space: nowrap; }
+  header a.phone:hover, footer a:hover, .text-link:hover { text-decoration: underline; }
+  .stage { display: grid; grid-template-columns: 1.22fr .88fr; gap: 18px; align-items: stretch; }
+  [hidden] { display: none !important; }
+  .hero, .card, .panel {
+    border: 1px solid #fff;
+    border-radius: 24px;
+    background: var(--glass);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(16px);
+  }
+  .hero { position: relative; overflow: hidden; min-height: 560px; display: grid; grid-template-columns: 1fr .92fr; padding: 0; }
+  .hero img { position: relative; width: 100%; height: 100%; object-fit: cover; object-position: 70% 42%; }
+  .hero::before { content: none; }
+  .hero-copy { position: relative; z-index: 1; padding: 36px 32px; display: flex; flex-direction: column; justify-content: center; }
+  .eyebrow { margin: 0 0 10px; color: var(--gold-ink); font-size: .76rem; font-weight: 750; letter-spacing: .14em; text-transform: uppercase; }
+  h1 { margin: 0 0 14px; color: var(--deep); font: 560 clamp(34px, 4.4vw, 58px)/.98 Georgia, serif; letter-spacing: -.035em; }
+  .sub { margin: 0 0 18px; color: var(--muted); font-size: 1.05rem; max-width: 38ch; }
+  .photo-note { margin: 10px 0 0; color: #6d7c90; font-size: .75rem; }
+  .hero .btn { width: auto; align-self: flex-start; }
+  .btn, button {
+    display: inline-flex; align-items: center; justify-content: center; width: 100%; min-height: 52px;
+    padding: 14px 16px; border-radius: 12px; border: 1px solid var(--gold); background: var(--navy); color: #fff;
+    font: 750 1rem/1.2 inherit; text-decoration: none; cursor: pointer;
+  }
+  button:hover, .btn:hover { background: var(--deep); }
+  button:disabled { opacity: .65; cursor: wait; }
+  :focus-visible { outline: 3px solid #aa6a10; outline-offset: 3px; }
+  .card { padding: clamp(18px, 2.4vw, 28px); border: 2px solid var(--gold); }
+  .card h2 { margin: 0 0 6px; color: var(--deep); font: 560 clamp(26px, 3vw, 34px)/1.08 Georgia, serif; letter-spacing: -.03em; }
+  .card .lead { margin: 0 0 14px; color: var(--muted); font-size: .95rem; }
+  label, legend { font-weight: 700; font-size: .9rem; color: var(--navy); }
+  .field { display: block; margin: 0 0 12px; }
+  input[type="text"], input[type="tel"], input[type="email"], select {
+    display: block; width: 100%; margin-top: 5px; min-height: 48px; padding: 11px 12px;
+    border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--ink); font: inherit;
+  }
+  fieldset { margin: 0 0 12px; padding: 0; border: 0; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .choices label {
+    display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 0; padding: 8px 12px;
+    border: 1px solid var(--line); border-radius: 999px; background: #ffffffd4; font-weight: 650; font-size: .92rem;
+  }
+  .choices input { width: 18px; height: 18px; accent-color: var(--navy); }
+  .err { min-height: 0; margin: 4px 0 0; color: #8a2f2f; font-size: .82rem; font-weight: 650; }
+  .err:empty { display: none; }
+  [aria-invalid="true"] { border-color: #a14b4b; }
+  .fine { margin: 10px 0 0; color: var(--muted); font-size: .8rem; }
+  .fine a, .text-link { color: var(--navy); font-weight: 700; }
+  .status { margin: 12px 0 0; font-weight: 700; }
+  .success { padding: 8px 2px 4px; }
+  .success h2 { margin-bottom: 8px; }
+  .panel { margin: 18px 0; padding: clamp(18px, 3vw, 32px); }
+  .panel h2 { margin: 0 0 8px; color: var(--deep); font: 560 clamp(28px, 3vw, 40px)/1.1 Georgia, serif; }
+  .panel > p { margin: 0 0 16px; color: var(--muted); max-width: 68ch; }
+  .points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .points article { padding: 16px; border-radius: 16px; background: #ffffffb8; border: 1px solid var(--silver); box-shadow: inset 0 1px 0 #fff; }
+  .points h3 { margin: 0 0 6px; font-size: 1.02rem; color: var(--navy); }
+  .points p { margin: 0; color: var(--muted); font-size: .95rem; }
+  .limit { margin: 14px 0 0; color: var(--gold-ink); font-size: .92rem; }
+  footer { padding-bottom: 28px; align-items: flex-start; }
+  address { font-style: normal; color: var(--muted); }
+  .sticky { display: none; }
+  .hp { position: absolute; left: -9999px; height: 0; overflow: hidden; }
+  @media (max-width: 860px) {
+    header, footer, main { width: min(100% - 20px, 720px); }
+    header { min-height: 62px; }
+    .stage, .points { grid-template-columns: 1fr; }
+    .hero { min-height: 0; display: block; padding: 0 0 20px; }
+    .hero img { width: 100%; height: 42vw; min-height: 210px; max-height: 280px; object-position: 74% 40%; }
+    .hero::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 280px; background: linear-gradient(180deg, transparent 0, transparent 42%, #f8fbff 78%); }
+    .hero-copy { display: block; margin-top: -36px; padding: 0 16px; }
+    .sub { max-width: none; }
+    .hero .btn { width: 100%; align-self: stretch; }
+    .sticky {
+      display: block; position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+      padding: 10px 12px calc(10px + env(safe-area-inset-bottom));
+      background: #ffffffd6; border-top: 1px solid var(--gold); backdrop-filter: blur(16px);
+    }
+    body { padding-bottom: 108px; }
+    body.done .sticky { display: none; }
+    body.done { padding-bottom: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="/consultation">SYNVIA <span>JOINT &amp; SPINE</span></a>
+  <a class="phone" href="tel:+19729870114">(972) 987-0114</a>
+</header>
+<main>
+  <div class="stage">
+    <section class="hero" aria-label="Consultation">
+      <img src="/consultation/sled-hero.jpg" width="1280" height="720" alt="An adult around 55 pushing a weighted sled, leaning into the effort.">
+      <div class="hero-copy">
+        <p class="eyebrow">Frisco, Texas</p>
+        <h1>What would you like to get back to doing?</h1>
+        <p class="sub">If knee, hip, shoulder or spine pain is getting in the way again, reconnect with the SYNVIA team in Frisco to talk through what’s changed and what options fit your goals.</p>
+        <a class="btn" href="#request">Request a Free Consultation</a>
+        <p class="photo-note">Generated photograph, not a patient.</p>
+      </div>
+    </section>
+    <section class="card" id="request" aria-labelledby="request-title">
+      <h2 id="request-title">Request a Free Consultation</h2>
+      <p class="lead">Tell us how to reach you. A team member will follow up to arrange a time.</p>
+      <form id="consult-form" novalidate>
+        <div class="hp" aria-hidden="true">
+          <label for="website">Website</label>
+          <input id="website" name="website" tabindex="-1" autocomplete="off">
+        </div>
+        <label class="field" for="name">Name
+          <input id="name" name="name" type="text" autocomplete="name" required maxlength="80">
+          <span class="err" id="err-name"></span>
+        </label>
+        <label class="field" for="phone">Phone
+          <input id="phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" required>
+          <span class="err" id="err-phone"></span>
+        </label>
+        <label class="field" for="email">Email
+          <input id="email" name="email" type="email" autocomplete="email" required maxlength="120">
+          <span class="err" id="err-email"></span>
+        </label>
+        <fieldset>
+          <legend>Pain location</legend>
+          <div class="choices" id="pain">
+            <label><input type="checkbox" name="painLocations" value="multiple joints"> Multiple joints</label>
+            <label><input type="checkbox" name="painLocations" value="neck"> Neck</label>
+            <label><input type="checkbox" name="painLocations" value="mid-back"> Mid-back</label>
+            <label><input type="checkbox" name="painLocations" value="low back"> Low back</label>
+            <label><input type="checkbox" name="painLocations" value="other"> Other</label>
+          </div>
+          <span class="err" id="err-painLocations"></span>
+        </fieldset>
+        <label class="field" for="duration">How long has this been going on?
+          <select id="duration" name="duration" required>
+            <option value="">Select duration</option>
+            <option>Less than 2 weeks</option>
+            <option>2–6 weeks</option>
+            <option>6–12 weeks</option>
+            <option>3–6 months</option>
+            <option>More than 6 months</option>
+          </select>
+          <span class="err" id="err-duration"></span>
+        </label>
+        <fieldset>
+          <legend>Previous treatments</legend>
+          <div class="choices" id="treatments">
+            <label><input type="checkbox" name="previousTreatments" value="Physical therapy"> Physical therapy</label>
+            <label><input type="checkbox" name="previousTreatments" value="Injections"> Injections</label>
+            <label><input type="checkbox" name="previousTreatments" value="Surgery"> Surgery</label>
+            <label><input type="checkbox" name="previousTreatments" value="Medication"> Medication</label>
+            <label><input type="checkbox" name="previousTreatments" value="Chiropractic"> Chiropractic</label>
+            <label><input type="checkbox" name="previousTreatments" value="None"> None</label>
+            <label><input type="checkbox" name="previousTreatments" value="Other"> Other</label>
+          </div>
+          <span class="err" id="err-previousTreatments"></span>
+        </fieldset>
+        <label class="field" id="other-wrap" hidden for="otherTreatment">Other treatment
+          <input id="otherTreatment" name="otherTreatment" type="text" maxlength="160">
+          <span class="err" id="err-otherTreatment"></span>
+        </label>
+        <button type="submit" id="submit">Request a Free Consultation</button>
+        <p class="fine">We use this only to arrange your consultation. Read the <a href="https://www.synviajointandspine.com/privacy-policy">Privacy Policy</a>.</p>
+        <p class="status" id="form-status" role="status" aria-live="polite"></p>
+      </form>
+    </section>
+  </div>
+  <section class="panel" aria-labelledby="covers-title">
+    <p class="eyebrow">The conversation</p>
+    <h2 id="covers-title">What the consultation covers</h2>
+    <p>The visit is a chance to reconnect and sort through what has changed. It is a conversation, not a promise of a particular result.</p>
+    <div class="points">
+      <article>
+        <h3>Where movement is limited</h3>
+        <p>Which knee, hip, shoulder, or part of the spine is getting in the way of the activities you want back.</p>
+      </article>
+      <article>
+        <h3>What treatments helped or fell short</h3>
+        <p>What you have already tried, what made a difference, and what did not. “None” is a complete answer.</p>
+      </article>
+      <article>
+        <h3>Which next steps may warrant an evaluation</h3>
+        <p>Whether a closer look is useful now, and which options can wait. The fit depends on your history and your goals.</p>
+      </article>
+    </div>
+    <p class="limit">No outcome is guaranteed. A consultation does not mean a treatment is appropriate for you.</p>
+  </section>
+</main>
+<footer>
+  <div>
+    <a class="brand" href="/consultation">SYNVIA <span>JOINT &amp; SPINE</span></a>
+    <address>5850 Town &amp; Country Blvd, Suite 1301<br>Frisco, TX 75034</address>
+  </div>
+  <div>
+    <a href="tel:+19729870114">(972) 987-0114</a><br>
+    <a href="https://www.synviajointandspine.com/privacy-policy">Privacy Policy</a>
+  </div>
+</footer>
+<div class="sticky"><a class="btn" href="#request">Request a Free Consultation</a></div>
+<script>
+(function () {
+  var form = document.getElementById('consult-form');
+  var status = document.getElementById('form-status');
+  var other = document.getElementById('other-wrap');
+  var KEY = 'synvia-consult-key';
+  function idempotencyKey() {
+    try {
+      var existing = sessionStorage.getItem(KEY);
+      if (existing) return existing;
+      var created = (crypto.randomUUID && crypto.randomUUID()) || (Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
+      sessionStorage.setItem(KEY, created);
+      return created;
+    } catch (e) {
+      return 'consult-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+  }
+  function checked(name) {
+    return Array.prototype.map.call(form.querySelectorAll('input[name="' + name + '"]:checked'), function (el) { return el.value; });
+  }
+  function setError(id, message) {
+    var slot = document.getElementById('err-' + id);
+    var field = document.getElementById(id) || form.querySelector('[name="' + id + '"]');
+    if (slot) slot.textContent = message || '';
+    if (field && field.matches && field.matches('input, select')) field.setAttribute('aria-invalid', message ? 'true' : 'false');
+  }
+  function clientErrors(data) {
+    var errors = {};
+    if (!/^[\p{L}][\p{L}\p{M} .'’–—-]{1,79}$/u.test(data.name)) errors.name = 'Enter your name.';
+    var digits = data.phone.replace(/\D/g, '');
+    var national = digits.length === 11 && digits.charAt(0) === '1' ? digits.slice(1) : digits;
+    if (!/^[2-9]\d{9}$/.test(national)) errors.phone = 'Enter a 10-digit phone number.';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) errors.email = 'Enter a valid email address.';
+    if (!data.painLocations.length) errors.painLocations = 'Select at least one pain location.';
+    if (!data.duration) errors.duration = 'Select how long this has been going on.';
+    if (!data.previousTreatments.length) errors.previousTreatments = 'Select at least one previous treatment.';
+    else if (data.previousTreatments.indexOf('None') !== -1 && data.previousTreatments.length > 1) {
+      errors.previousTreatments = 'Choose None only when no other treatment applies.';
+    }
+    return errors;
+  }
+  function payload() {
+    return {
+      name: form.name.value.replace(/\s+/g, ' ').trim(),
+      phone: form.phone.value.trim(),
+      email: form.email.value.trim(),
+      painLocations: checked('painLocations'),
+      duration: form.duration.value,
+      previousTreatments: checked('previousTreatments'),
+      otherTreatment: form.otherTreatment.value.trim(),
+      website: form.website.value,
+      idempotencyKey: idempotencyKey()
+    };
+  }
+  form.addEventListener('change', function () {
+    other.hidden = checked('previousTreatments').indexOf('Other') === -1;
+  });
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var data = payload();
+    var errors = clientErrors(data);
+    ['name', 'phone', 'email', 'painLocations', 'duration', 'previousTreatments', 'otherTreatment'].forEach(function (id) {
+      setError(id, errors[id] || '');
+    });
+    if (Object.keys(errors).length) {
+      status.textContent = 'Check the highlighted fields and try again.';
+      var first = Object.keys(errors)[0];
+      var el = document.getElementById(first) || form.querySelector('[name="' + first + '"]');
+      if (el && el.focus) el.focus();
+      return;
+    }
+    var button = document.getElementById('submit');
+    button.disabled = true;
+    status.textContent = 'Sending your request…';
+    fetch('/api/consultation', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': data.idempotencyKey },
+      body: JSON.stringify(data)
+    }).then(function (response) {
+      return response.json().then(function (body) { return { ok: response.ok, status: response.status, body: body }; });
+    }).then(function (result) {
+      if (result.ok && result.body.ok) {
+        try { sessionStorage.removeItem(KEY); } catch (e) {}
+        document.body.classList.add('done');
+        form.innerHTML = '<div class="success" tabindex="-1"><h2>Request received</h2><p>' + result.body.message + '</p></div>';
+        form.querySelector('.success').focus();
+        return;
+      }
+      button.disabled = false;
+      if (result.body && result.body.errors) {
+        Object.keys(result.body.errors).forEach(function (id) { setError(id, result.body.errors[id]); });
+        status.textContent = 'Check the highlighted fields and try again.';
+        return;
+      }
+      status.textContent = (result.body && result.body.message) || "We couldn't send your request. Please try again.";
+    }).catch(function () {
+      button.disabled = false;
+      status.textContent = "We couldn't send your request. Please try again.";
+    });
+  });
+})();
+</script>
+</body>
+</html>
